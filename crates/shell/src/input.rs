@@ -272,6 +272,7 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
+        self.peek_on(hit, spot.as_ref());
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
@@ -299,6 +300,32 @@ impl App {
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
+        }
+    }
+    /// Resting on a preview in the windows panel peeks at that window. From one preview to the next it follows at once,
+    /// so the desktop does not flash in the gap between them; leaving ends it after a moment, as on the Windows taskbar.
+    fn peek_on(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<&(Act, Option<String>)>) {
+        if !self.st.cfg.bar.peek {
+            return;
+        }
+        let inside = matches!(hit, Some((_, Slot::Pop, _))) && matches!(self.panel(), Some(What::Windows(_)));
+        self.peek_at = match spot {
+            Some((Act::Window(h) | Act::CloseWindow(h), _)) if inside => Some(*h),
+            _ => None,
+        };
+        match (self.peek_at, self.peek) {
+            (Some(_), Some(_)) => {
+                self.cancel(Tick::Peek);
+                self.peek(self.peek_at);
+            }
+            (Some(_), None) => self.later(Tick::Peek, 450),
+            (None, Some(_)) => self.later(Tick::Peek, if inside { 150 } else { 40 }),
+            (None, None) => self.cancel(Tick::Peek),
+        }
+    }
+    pub fn peek(&mut self, h: Option<isize>) {
+        if h != self.peek && (h.is_some() || self.peek.is_some()) {
+            self.peek = if smooth_platform::wins::peek(h) { h } else { None };
         }
     }
     fn hide_tip(&mut self) {

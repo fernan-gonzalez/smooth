@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -212,6 +213,17 @@ pub fn activate(h: isize) {
         }
     }
     front(h);
+}
+/// Show this window alone in its place and hide the others, as the Windows taskbar does when pointing at a preview,
+/// or end that with `None`. The system's own call for it is not documented: without it there is simply no peek.
+/// Windows ends a peek by itself when the program that asked for it is gone.
+pub fn peek(h: Option<isize>) -> bool {
+    type Live = unsafe extern "system" fn(u32, HWND, HWND, u32, usize) -> HRESULT;
+    unsafe {
+        let Some(f) = GetModuleHandleW(w!("dwmapi.dll")).ok().and_then(|m| GetProcAddress(m, PCSTR(113 as _))) else { return false };
+        let live = std::mem::transmute::<unsafe extern "system" fn() -> isize, Live>(f);
+        live(h.is_some() as u32, h.map_or(HWND::default(), hwnd), HWND::default(), 1, 0).is_ok()
+    }
 }
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {

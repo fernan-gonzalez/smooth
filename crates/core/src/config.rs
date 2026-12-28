@@ -198,6 +198,8 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// Pointing at a preview of a window shows that window alone in its place.
+    pub peek: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -350,6 +352,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            peek: false,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -557,5 +560,14 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn peeking_is_off_until_asked_for() {
+        let mut c = Config::parse("[bar]\nlabels = false");
+        assert!(!c.bar.peek);
+        c.bar.peek = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.peek);
+        assert!(!saved.bar.labels);
     }
 }

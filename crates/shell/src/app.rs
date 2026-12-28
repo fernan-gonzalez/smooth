@@ -81,6 +81,8 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    /// The pointer has rested on a preview of a window, or left them.
+    Peek,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
 }
@@ -190,6 +192,9 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// The window shown alone while pointing at its preview, and the one under the pointer now.
+    pub peek: Option<isize>,
+    pub peek_at: Option<isize>,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -303,6 +308,8 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            peek: None,
+            peek_at: None,
             before: 0,
             passing: None,
             active: false,
@@ -612,6 +619,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::Peek => self.peek(self.peek_at),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1747,6 +1755,8 @@ impl App {
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
+        self.cancel(Tick::Peek);
+        self.peek(None);
         self.clear_tray_menu();
         self.close_menu();
         self.shown.tip = None;
