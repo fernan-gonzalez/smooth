@@ -500,7 +500,10 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     }
     ui.p.fill(shot, 9.0, ui.c.card);
     if !w.minimized {
+        last_picture(ui, w.hwnd, shot, 9.0);
         ui.out.thumbs.push((w.hwnd, shot));
+    } else if last_picture(ui, w.hwnd, shot, 9.0) {
+        // The window as it was left says more than the cover of what plays in it, which for a browser is its own icon.
     } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
         if let (Some(p), Some(t), Some(cover)) = (player, &ui.st.track, &ui.st.cover) {
             if shot.h > 24.0 && p.app.eq_ignore_ascii_case(&t.app) {
@@ -513,6 +516,33 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
         }
         ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
     }
+}
+/// The last picture of a window, exactly where the window manager is going to put the live one, which then covers it.
+/// Without it a panel shows empty cards while it opens, and a minimised window only its icon.
+pub fn last_picture(ui: &mut Ui, hwnd: isize, shot: Rect, radius: f32) -> bool {
+    let Some(s) = ui.st.pictures.get(&hwnd) else { return false };
+    let k = ui.p.scale;
+    // As the live picture is fitted: in whole pixels, never larger than the window itself.
+    let (w, h) = s.size;
+    let fit = (shot.w * k / w).min(shot.h * k / h).min(1.0);
+    let (pw, ph) = (((w * fit).round() as u32).max(1), ((h * fit).round() as u32).max(1));
+    // Scaling it while drawing blurs it. Made smaller once to these pixels, it is drawn one to one, as sharp as the live one.
+    let mut sharp = s.sharp.borrow_mut();
+    if sharp.as_ref().is_none_or(|b| (b.w, b.h) != (pw, ph)) {
+        *sharp = Some(match (pw, ph) == (s.pixels.w, s.pixels.h) || pw > s.pixels.w {
+            true => smooth_compose::Bitmap::new(s.pixels.w, s.pixels.h, s.pixels.bgra.clone()),
+            false => {
+                let p = s.pixels.sample(pw, ph);
+                smooth_compose::Bitmap::new(p.w, p.h, p.bgra)
+            }
+        });
+    }
+    let at = shot.center(pw as f32 / k, ph as f32 / k);
+    let at = rect((at.x * k).round() / k, (at.y * k).round() / k, at.w, at.h);
+    if let Some(b) = sharp.as_ref() {
+        ui.p.image(b, at, radius, 1.0);
+    }
+    true
 }
 
 pub fn body(ui: &mut Ui, w: &What) {

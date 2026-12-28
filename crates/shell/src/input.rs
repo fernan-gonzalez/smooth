@@ -279,6 +279,10 @@ impl App {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
         };
+        // Pictures for the previews, taken while the pointer is still on its way to a click.
+        if let Some(list) = windows.as_ref().and_then(|id| self.st.tasks.iter().find(|t| t.id == *id)).map(|t| t.windows.clone()) {
+            self.take_pictures(&list);
+        }
         if self.soft {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {

@@ -23,6 +23,29 @@ impl Pixels {
     pub fn rgba(&self) -> Vec<u8> {
         self.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
     }
+    /// Make smaller by reading between the nearest pixels, without averaging all of them: sharper than `shrink`, as
+    /// the window manager makes its live pictures of windows, so that a picture and a live one look alike.
+    pub fn sample(&self, w: u32, h: u32) -> Pixels {
+        let (w, h) = (w.clamp(1, self.w.max(1)), h.clamp(1, self.h.max(1)));
+        let (kx, ky) = (self.w as f32 / w as f32, self.h as f32 / h as f32);
+        let at = |x: u32, y: u32| ((y.min(self.h - 1) * self.w + x.min(self.w - 1)) * 4) as usize;
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            let fy = ((y as f32 + 0.5) * ky - 0.5).max(0.0);
+            let (y0, ty) = (fy as u32, fy.fract());
+            for x in 0..w {
+                let fx = ((x as f32 + 0.5) * kx - 0.5).max(0.0);
+                let (x0, tx) = (fx as u32, fx.fract());
+                let (a, b, c, d) = (at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1));
+                for i in 0..4 {
+                    let top = self.bgra[a + i] as f32 * (1.0 - tx) + self.bgra[b + i] as f32 * tx;
+                    let low = self.bgra[c + i] as f32 * (1.0 - tx) + self.bgra[d + i] as f32 * tx;
+                    out.push((top * (1.0 - ty) + low * ty).round() as u8);
+                }
+            }
+        }
+        Pixels { w, h, bgra: out }
+    }
     /// Shrink by averaging; used for colour extraction and blurring.
     pub fn shrink(&self, w: u32, h: u32) -> Pixels {
         let (w, h) = (w.clamp(1, self.w.max(1)), h.clamp(1, self.h.max(1)));

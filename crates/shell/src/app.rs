@@ -59,6 +59,8 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    /// A window came to the front a moment ago and has drawn itself: take its picture, in case it is minimised next.
+    Front,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -167,6 +169,8 @@ pub struct App {
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
+    /// When a picture of a window was last asked for.
+    pictures_asked: HashMap<isize, Instant>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
@@ -290,6 +294,7 @@ impl App {
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
+            pictures_asked: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
             hover: None,
@@ -606,6 +611,10 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::Front => {
+                let h = wins::root_owner(wins::foreground());
+                self.take_pictures(&[h]);
+            }
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -983,12 +992,28 @@ impl App {
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
+                // The window that is left behind, as it looks now: if it is minimised later, its preview shows this.
+                let was = self.st.active;
+                if was != 0 && !self.game && wins::root_owner(wins::foreground()) != was {
+                    self.take_pictures(&[was]);
+                }
+                // The one in front now, once it has drawn itself. Windows says that a window is minimised only after it
+                // is, so a window that is minimised straight from the front keeps this picture.
+                if !self.game {
+                    self.later(Tick::Front, 700);
+                }
                 self.tray_foreground(false);
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
+            Msg::Windows(wins::Change::Picture(h)) => {
+                if let Some(p) = wins::take_picture(h).filter(|_| self.st.wins.iter().any(|w| w.hwnd == h)) {
+                    self.st.pictures.insert(h, LastLook { pixels: p.pixels, size: p.size, sharp: std::cell::RefCell::new(None) });
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Msg::Windows(wins::Change::Bubble(h)) => {
                 self.bubble.0 = h;
                 if self.bubble.1.window(Instant::now()) {
@@ -1430,6 +1455,8 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        st.pictures.retain(|h, _| owner.contains_key(h));
+        self.pictures_asked.retain(|h, _| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
@@ -1689,12 +1716,41 @@ impl App {
         self.soft = true;
         self.dirty |= topic::VIEW;
     }
+    /// Ask for pictures of these windows, which stand in for their live ones until those are there, and stay once a
+    /// window is minimised. Minimised windows cannot be taken, and one asked for a moment ago is still good, unless it
+    /// is the window in front.
+    pub fn take_pictures(&mut self, list: &[isize]) {
+        let now = Instant::now();
+        // The window in front looks different from when it was left behind, and so does its live picture.
+        let active = self.st.active;
+        let asked = &mut self.pictures_asked;
+        let new: Vec<isize> = list
+            .iter()
+            .copied()
+            .filter(|h| self.st.wins.iter().any(|w| w.hwnd == *h && !w.minimized))
+            .filter(|h| *h == active || asked.get(h).is_none_or(|t| now.duration_since(*t) > Duration::from_secs(2)))
+            .collect();
+        for h in &new {
+            asked.insert(*h, now);
+        }
+        if !new.is_empty() {
+            wins::take_pictures(new);
+        }
+    }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
+            What::Windows(id) => {
+                let list = self.st.tasks.iter().find(|t| t.id == *id).map(|t| t.windows.clone()).unwrap_or_default();
+                self.take_pictures(&list);
+            }
+            What::Switcher => {
+                let list: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+                self.take_pictures(&list);
+            }
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);

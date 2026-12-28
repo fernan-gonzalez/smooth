@@ -7,6 +7,7 @@ use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -535,6 +536,123 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// A picture of this window was taken: `take_picture` has it.
+    Picture(isize),
+}
+
+/// What a window looked like, for the moments its live picture cannot be there: while a panel opens, and once the
+/// window is minimised.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    /// The visible part of the window, without the invisible edges for resizing: what its live picture shows too.
+    pub pixels: Pixels,
+    /// Its size in pixels before it was made smaller, which is what the live picture is fitted by.
+    pub size: (f32, f32),
+}
+
+/// Wide enough for the larger cards of Alt+Tab, small enough to keep one of every window. Each card makes its own
+/// copy at its exact size.
+const PICTURE_WIDTH: u32 = 480;
+/// Taken, and not collected yet.
+static PICTURES: Mutex<Vec<(isize, Picture)>> = Mutex::new(Vec::new());
+static TELL: OnceLock<Post<Change>> = OnceLock::new();
+
+/// Take pictures of these windows, each on a thread of its own, so that one that does not answer holds up nobody.
+/// `Change::Picture` says when one is there.
+pub fn take_pictures(list: Vec<isize>) {
+    for h in list {
+        crate::util::thread("picture", move || {
+            let Some(p) = picture(h) else { return };
+            let mut all = PICTURES.lock().unwrap();
+            all.retain(|(x, _)| *x != h);
+            all.push((h, p));
+            drop(all);
+            if let Some(tell) = TELL.get() {
+                tell(Change::Picture(h));
+            }
+        });
+    }
+}
+pub fn take_picture(h: isize) -> Option<Picture> {
+    let mut all = PICTURES.lock().unwrap();
+    let i = all.iter().position(|(x, _)| *x == h)?;
+    Some(all.swap_remove(i).1)
+}
+fn picture(h: isize) -> Option<Picture> {
+    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+    unsafe {
+        let w = hwnd(h);
+        // A minimised window has nothing to show but a bit of its title bar. By the time Windows says that a window is
+        // being minimised it already is, so the picture to keep is one taken before.
+        if IsIconic(w).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        let (ww, wh) = (r.right - r.left, r.bottom - r.top);
+        if !(1..=16384).contains(&ww) || !(1..=16384).contains(&wh) {
+            return None;
+        }
+        // Without the invisible edges for resizing: those are left out of the picture as they are of the live one.
+        let mut f = r;
+        let _ = DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut f as *mut _ as _, size_of::<RECT>() as u32);
+        let (cw, ch) = ((f.right - f.left).clamp(0, ww), (f.bottom - f.top).clamp(0, wh));
+        if cw < 8 || ch < 8 {
+            return None;
+        }
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, ww, wh);
+        let before = SelectObject(dc, bitmap.into());
+        // The window in front is copied off the screen: that has the backdrop of Windows 11 behind it and looks as it
+        // does with the keyboard, which a window that is asked to draw itself does not. The live picture shows the
+        // window's place from its top left corner on, invisible edges included, at the size of its visible part.
+        let front = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) == w;
+        let mut work = RECT::default();
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            work = m.rcWork;
+        }
+        let place = RECT { left: r.left, top: r.top, right: r.left + cw, bottom: r.top + ch };
+        let mut seen = RECT::default();
+        let on_screen = front && IntersectRect(&mut seen, &place, &work).as_bool() && IntersectRect(&mut seen, &seen.clone(), &f).as_bool();
+        let ok = if on_screen {
+            BitBlt(dc, seen.left - r.left, seen.top - r.top, seen.right - seen.left, seen.bottom - seen.top, Some(screen), seen.left, seen.top, SRCCOPY).is_ok()
+        } else {
+            // Full content: what the window manager has, so that windows drawn with the GPU come out too.
+            PrintWindow(w, dc, PRINT_WINDOW_FLAGS(2)).as_bool()
+        };
+        ReleaseDC(None, screen);
+        SelectObject(dc, before);
+        let _ = DeleteDC(dc);
+        let all = if ok { image::from_hbitmap(bitmap) } else { None };
+        let _ = DeleteObject(bitmap.into());
+        let all = all?;
+        let (cw, ch) = (cw as u32, ch as u32);
+        if all.w < cw || all.h < ch {
+            return None;
+        }
+        // The live picture's part of the window: from its top left corner, at the size of the visible part.
+        let mut bgra = Vec::with_capacity((cw * ch * 4) as usize);
+        for y in 0..ch {
+            let row = (y * all.w * 4) as usize;
+            bgra.extend_from_slice(&all.bgra[row..row + (cw * 4) as usize]);
+        }
+        let px = bgra.as_chunks_mut::<4>().0;
+        for p in px.iter_mut() {
+            p[3] = 255;
+        }
+        // Some windows give nothing but black. Their icon says more than that.
+        let dark = px.iter().filter(|p| (p[0] as u16 + p[1] as u16 + p[2] as u16) < 12).count();
+        if dark * 50 > px.len() * 49 {
+            return None;
+        }
+        let mut pixels = Pixels { w: cw, h: ch, bgra };
+        if cw > PICTURE_WIDTH {
+            pixels = pixels.sample(PICTURE_WIDTH, (ch * PICTURE_WIDTH / cw).max(1));
+        }
+        Some(Picture { pixels, size: (cw as f32, ch as f32) })
+    }
 }
 
 /// Report `Change::Moved` as well.
@@ -562,6 +680,7 @@ pub fn watch(post: Post<Change>) {
             }
             // It may be on another screen now, which changes the list.
             EVENT_SYSTEM_MOVESIZEEND => Change::List,
+
             EVENT_OBJECT_LOCATIONCHANGE => {
                 let now = Instant::now();
                 if unsafe { GetAncestor(h, GA_ROOT) } != h || MOVED.get().is_some_and(|t| now - t < MOVES) {
@@ -610,6 +729,7 @@ pub fn watch(post: Post<Change>) {
             }
         }
     }
+    let _ = TELL.set(post.clone());
     crate::util::thread("windows", move || unsafe {
         POST.set(Some(post));
         for (a, b) in [

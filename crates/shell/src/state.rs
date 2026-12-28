@@ -373,6 +373,8 @@ pub struct State {
     pub track: Option<os::media::Track>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    /// The last picture of each window that has one.
+    pub pictures: HashMap<isize, LastLook>,
     pub levels: [f32; os::audio::BANDS],
     pub sound: os::audio::Sound,
     pub mixer: bool,
@@ -463,6 +465,7 @@ impl State {
             track: None,
             players: vec![],
             cover: None,
+            pictures: HashMap::new(),
             levels: Default::default(),
             sound: Default::default(),
             mixer: false,
@@ -659,6 +662,15 @@ impl State {
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
+}
+
+/// What a window looked like, shown where its live picture is going to be: while a panel opens, and once it is minimised.
+pub struct LastLook {
+    pub pixels: Pixels,
+    /// The visible part of the window in pixels: see `wins::Picture`.
+    pub size: (f32, f32),
+    /// Made smaller to the exact pixels of the card it was last shown in, so that it is drawn as it is and stays sharp.
+    pub sharp: RefCell<Option<Rc<Bitmap>>>,
 }
 
 #[cfg(test)]
