@@ -305,7 +305,7 @@ impl App {
     /// Resting on a preview in the windows panel peeks at that window. From one preview to the next it follows at once,
     /// so the desktop does not flash in the gap between them; leaving ends it after a moment, as on the Windows taskbar.
     fn peek_on(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<&(Act, Option<String>)>) {
-        if !self.st.cfg.bar.peek {
+        if !self.st.cfg.bar.peek || self.peek_failed {
             return;
         }
         let inside = matches!(hit, Some((_, Slot::Pop, _))) && matches!(self.panel(), Some(What::Windows(_)));
@@ -325,7 +325,8 @@ impl App {
     }
     pub fn peek(&mut self, h: Option<isize>) {
         if h != self.peek && (h.is_some() || self.peek.is_some()) {
-            self.peek = if smooth_platform::wins::peek(h) { h } else { None };
+            let keep = self.shown.panel.as_ref().and_then(|p| self.screen(p.monitor)).map_or(0, |s| s.show);
+            self.peek = if smooth_platform::wins::peek(h, keep) { h } else { None };
         }
     }
     fn hide_tip(&mut self) {

@@ -195,6 +195,8 @@ pub struct App {
     /// The window shown alone while pointing at its preview, and the one under the pointer now.
     pub peek: Option<isize>,
     pub peek_at: Option<isize>,
+    /// Peeking hid the previews from the pointer as well, which some builds of Windows do: not again until a restart.
+    pub peek_failed: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -310,6 +312,7 @@ impl App {
             soft: false,
             peek: None,
             peek_at: None,
+            peek_failed: false,
             before: 0,
             passing: None,
             active: false,
@@ -621,7 +624,14 @@ impl App {
             Tick::Tip => self.show_tip(),
             Tick::Peek => self.peek(self.peek_at),
             Tick::Unhover => {
-                if self.soft {
+                // The pointer seems to have left, but it is still on the previews: the peek hid them from it. Better no
+                // peek than previews that go away under the pointer.
+                let (x, y) = util::cursor();
+                let still = self.peek.is_some() && self.screens.iter().filter_map(|s| s.nest(&self.st)).any(|r| r.contains(x as f32, y as f32));
+                if still {
+                    self.peek_failed = true;
+                    self.peek(None);
+                } else if self.soft {
                     self.close(false);
                 }
             }
