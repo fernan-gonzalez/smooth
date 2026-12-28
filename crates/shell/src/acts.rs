@@ -62,6 +62,15 @@ impl App {
             }
             Act::Close => self.close(true),
 
+            // With several windows, a click can show their previews right away, as the Windows taskbar does. Again closes them.
+            Act::App(id) if self.st.cfg.bar.click_shows_windows && self.windows_of(&id, at.monitor).len() > 1 => {
+                let w = What::Windows(id);
+                if self.is_open(&w, at.monitor) && !self.soft {
+                    self.close(true)
+                } else {
+                    self.open(w, Some(at.monitor), Some(at.from))
+                }
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),

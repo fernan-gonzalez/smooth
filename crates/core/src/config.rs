@@ -197,6 +197,8 @@ pub struct Bar {
     pub icon_size: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
+    /// With several windows open, a click shows their previews instead of going to the next one.
+    pub click_shows_windows: bool,
     pub labels: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
@@ -349,6 +351,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
+            click_shows_windows: false,
             labels: true,
             disk: DiskShows::Free,
             pins: None,
@@ -488,6 +491,14 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+    #[test]
+    fn a_click_on_an_app_keeps_cycling_until_asked_otherwise() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(!c.bar.click_shows_windows);
+        c.bar.click_shows_windows = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.click_shows_windows);
     }
 
     #[test]
